@@ -1,7 +1,6 @@
 workflows:
   ios-release:
     name: Radar Aqari iOS Release
-    max_build_duration: 60
     instance_type: mac_mini_m2
     integrations:
       app_store_connect: Codemagic
@@ -10,12 +9,15 @@ workflows:
         distribution_type: app_store
         bundle_identifier: com.radaraqari.app
     scripts:
-      - name: Install CocoaPods dependencies
+      - name: Install pods
         script: pod install
-      - name: Set up code signing settings on Xcode project
+      - name: Set up code signing
         script: xcode-project use-profiles
-      - name: Build ipa for distribution
-        script: xcode-project build-ipa --workspace "رادار العقاري.xcworkspace" --scheme "رادار العقاري"
+      - name: Build ipa
+        script: |
+          WORKSPACE=$(ls -d *.xcworkspace | head -n 1)
+          SCHEME=$(xcodebuild -list -workspace "$WORKSPACE" | awk '/Schemes:/{getline; gsub(/^[ \t]+/, ""); print; exit}')
+          xcode-project build-ipa --workspace "$WORKSPACE" --scheme "$SCHEME"
     artifacts:
       - build/ios/ipa/*.ipa
     publishing:
