@@ -5,8 +5,8 @@ on:
 
 jobs:
   build-and-upload:
-  runs-on: macos-15-intel
-  steps:
+    runs-on: macos-15-intel
+    steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
@@ -22,20 +22,19 @@ jobs:
           mkdir -p ~/.private_keys
           echo "$API_PRIVATE_KEY" > ~/.private_keys/AuthKey_${KEY_ID}.p8
           WORKSPACE=$(ls -d *.xcworkspace | head -n 1)
-          SCHEME=$(xcodebuild -list -workspace "$WORKSPACE" | awk '/Schemes:/{getline; gsub(/^[ \t]+/, ""); print; exit}')
+          SCHEME=$(xcodebuild -list -workspace "$WORKSPACE" | awk '/Schemes:/{getline; print $1; exit}')
           xcodebuild -workspace "$WORKSPACE" \
             -scheme "$SCHEME" \
             -configuration Release \
             -destination 'generic/platform=iOS' \
-            -archivePath build/App.xcarchive \
+            -archivePath "$PWD/build/App.xcarchive" \
+            archive \
+            CODE_SIGN_STYLE=Automatic \
+            DEVELOPMENT_TEAM="YHQ3Q68483" \
             -allowProvisioningUpdates \
-            -authenticationKeyPath ~/.private_keys/AuthKey_${KEY_ID}.p8 \
+            -authenticationKeyPath "$HOME/.private_keys/AuthKey_${KEY_ID}.p8" \
             -authenticationKeyID "$KEY_ID" \
-            -authenticationKeyIssuerID "$ISSUER_ID" \
-            archive
-
-          find build/App.xcarchive/Products -mindepth 1 -maxdepth 1 ! -name "Applications" -exec rm -rf {} +
-         TEAM_ID="YHQ3Q68483"
+            -authenticationKeyIssuerID "$ISSUER_ID"
 
           cat <<EOF > ExportOptions.plist
           <?xml version="1.0" encoding="UTF-8"?>
@@ -43,20 +42,25 @@ jobs:
           <plist version="1.0">
           <dict>
             <key>method</key>
-            <string>app-store-connect</string>
-            <key>destination</key>
-            <string>upload</string>
+            <string>app-store</string>
             <key>teamID</key>
-            <string>${TEAM_ID}</string>
+            <string>YHQ3Q68483</string>
+            <key>uploadBitcode</key>
+            <false/>
+            <key>uploadSymbols</key>
+            <true/>
           </dict>
           </plist>
           EOF
 
           xcodebuild -exportArchive \
-            -archivePath build/App.xcarchive \
+            -archivePath "$PWD/build/App.xcarchive" \
             -exportOptionsPlist ExportOptions.plist \
-            -exportPath build/ipa \
+            -exportPath "$PWD/build/ipa" \
             -allowProvisioningUpdates \
-            -authenticationKeyPath ~/.private_keys/AuthKey_${KEY_ID}.p8 \
+            -authenticationKeyPath "$HOME/.private_keys/AuthKey_${KEY_ID}.p8" \
             -authenticationKeyID "$KEY_ID" \
             -authenticationKeyIssuerID "$ISSUER_ID"
+
+          IPA_FILE=$(ls "$PWD/build/ipa"/*.ipa | head -n 1)
+          xcrun altool --upload-app -f "$IPA_FILE" -t ios --apiKey "$KEY_ID" --apiIssuer "$ISSUER_ID"
