@@ -9,21 +9,13 @@ workflows:
       ios_signing:
         distribution_type: app_store
         bundle_identifier: com.radaraqari.app
-      vars:
-        XCODE_WORKSPACE: "رادار العقاري.xcworkspace"
-        XCODE_SCHEME: "رادار العقاري"
     scripts:
       - name: Install CocoaPods dependencies
-        script: |
-          pod install
+        script: pod install
       - name: Set up code signing settings on Xcode project
-        script: |
-          xcode-project use-profiles
+        script: xcode-project use-profiles
       - name: Build ipa for distribution
-        script: |
-          xcode-project build-ipa \
-            --workspace "$CM_BUILD_DIR/$XCODE_WORKSPACE" \
-            --scheme "$XCODE_SCHEME"
+        script: xcode-project build-ipa --workspace "رادار العقاري.xcworkspace" --scheme "رادار العقاري"
     artifacts:
       - build/ios/ipa/*.ipa
     publishing:
