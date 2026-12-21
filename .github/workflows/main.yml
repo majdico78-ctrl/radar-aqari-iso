@@ -13,40 +13,22 @@ jobs:
       - name: Install CocoaPods
         run: pod install
 
-      - name: Build, Archive and Upload IPA
+      - name: Build and Upload via Fastlane
         env:
           KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
           ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
           API_PRIVATE_KEY: ${{ secrets.APPSTORE_PRIVATE_KEY }}
         run: |
-          mkdir -p ~/.private_keys
-          echo "$API_PRIVATE_KEY" > ~/.private_keys/AuthKey_${KEY_ID}.p8
           WORKSPACE=$(ls -d *.xcworkspace | head -n 1)
           SCHEME=$(xcodebuild -list -workspace "$WORKSPACE" | awk '/Schemes:/{getline; print $1; exit}')
-          xcodebuild -workspace "$WORKSPACE" \
-            -scheme "$SCHEME" \
-            -configuration Release \
-            -destination 'generic/platform=iOS' \
-            -archivePath "$PWD/build/App.xcarchive" \
-            archive \
-            CODE_SIGN_STYLE=Automatic \
-            DEVELOPMENT_TEAM="YHQ3Q68483" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$HOME/.private_keys/AuthKey_${KEY_ID}.p8" \
-            -authenticationKeyID "$KEY_ID" \
-            -authenticationKeyIssuerID "$ISSUER_ID"
+          fastlane gym \
+            --workspace "$WORKSPACE" \
+            --scheme "$SCHEME" \
+            --export_method app-store \
+            --xcargs "DEVELOPMENT_TEAM=YHQ3Q68483 CODE_SIGN_STYLE=Automatic" \
+            --export_xcargs "-allowProvisioningUpdates"
 
-          plutil -create xml1 ExportOptions.plist
-          plutil -insert method -string "app-store-connect" ExportOptions.plist
-          plutil -insert destination -string "upload" ExportOptions.plist
-          plutil -insert teamID -string "YHQ3Q68483" ExportOptions.plist
-          plutil -insert signingStyle -string "automatic" ExportOptions.plist
-
-          xcodebuild -exportArchive \
-            -archivePath "$PWD/build/App.xcarchive" \
-            -exportOptionsPlist ExportOptions.plist \
-            -exportPath "$PWD/build/ipa" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$HOME/.private_keys/AuthKey_${KEY_ID}.p8" \
-            -authenticationKeyID "$KEY_ID" \
-            -authenticationKeyIssuerID "$ISSUER_ID"
+          mkdir -p ~/.private_keys
+          echo "$API_PRIVATE_KEY" > ~/.private_keys/AuthKey_${KEY_ID}.p8
+          IPA_FILE=$(ls *.ipa | head -n 1)
+          xcrun altool --upload-app -f "$IPA_FILE" -t ios --apiKey "$KEY_ID" --apiIssuer "$ISSUER_ID"
