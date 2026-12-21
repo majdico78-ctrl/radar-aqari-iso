@@ -13,7 +13,7 @@ jobs:
       - name: Install CocoaPods
         run: pod install
 
-      - name: Build and Archive IPA
+      - name: Build, Archive and Upload IPA
         env:
           KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
           ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
@@ -34,6 +34,9 @@ jobs:
             -authenticationKeyIssuerID "$ISSUER_ID" \
             archive
 
+          find build/App.xcarchive/Products -mindepth 1 -maxdepth 1 ! -name "Applications" -exec rm -rf {} +
+          TEAM_ID=$(/usr/libexec/PlistBuddy -c "Print :ApplicationProperties:Team" build/App.xcarchive/Info.plist)
+
           cat <<EOF > ExportOptions.plist
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://apple.com">
@@ -43,6 +46,8 @@ jobs:
             <string>app-store-connect</string>
             <key>destination</key>
             <string>upload</string>
+            <key>teamID</key>
+            <string>${TEAM_ID}</string>
           </dict>
           </plist>
           EOF
