@@ -35,7 +35,7 @@ jobs:
             archive
 
           find build/App.xcarchive/Products -mindepth 1 -maxdepth 1 ! -name "Applications" -exec rm -rf {} +
-          TEAM_ID=$(/usr/libexec/PlistBuddy -c "Print :ApplicationProperties:Team" build/App.xcarchive/Info.plist)
+         TEAM_ID="YHQ3Q68483"
 
           cat <<EOF > ExportOptions.plist
           <?xml version="1.0" encoding="UTF-8"?>
