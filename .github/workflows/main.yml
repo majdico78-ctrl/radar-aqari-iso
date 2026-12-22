@@ -33,7 +33,7 @@ jobs:
           SCHEME_NAME=$(xcodebuild -project "$PROJ_FILE" -list -json | python3 -c "import sys, json; d=json.load(sys.stdin); print(d['project']['schemes'][0])")
           echo "Detected Target: $TARGET_NAME | Scheme: $SCHEME_NAME"
 
-          python3 -c 'import os; t=os.environ["TARGET_NAME"]; open("Podfile", "w").write(f"platform :ios, \"15.0\"\nuse_frameworks! :linkage => :static\ntarget \"{t}\" do\n  pod \"FirebaseCore\"\n  pod \"FirebaseMessaging\"\nend\npost_install do |installer|\n  installer.pods_project.targets.each do |target|\n    target.build_configurations.each do |config|\n      config.build_settings[\"IPHONEOS_DEPLOYMENT_TARGET\"] = \"15.0\"\n      config.build_settings[\"CODE_SIGNING_ALLOWED\"] = \"NO\"\n    end\n  end\nend\n")' TARGET_NAME="$TARGET_NAME"
+          TARGET_NAME="$TARGET_NAME" python3 -c 'import os; t=os.environ["TARGET_NAME"]; open("Podfile", "w").write(f"platform :ios, \"15.0\"\nuse_frameworks! :linkage => :static\ntarget \"{t}\" do\n  pod \"FirebaseCore\"\n  pod \"FirebaseMessaging\"\nend\npost_install do |installer|\n  installer.pods_project.targets.each do |target|\n    target.build_configurations.each do |config|\n      config.build_settings[\"IPHONEOS_DEPLOYMENT_TARGET\"] = \"15.0\"\n      config.build_settings[\"CODE_SIGNING_ALLOWED\"] = \"NO\"\n    end\n  end\nend\n")'
           pod install --repo-update
 
           KEYCHAIN_PATH="$RUNNER_TEMP/build.keychain-db"
