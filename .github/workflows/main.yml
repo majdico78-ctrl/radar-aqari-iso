@@ -18,18 +18,34 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Xcode and Pods
+      - name: Setup Xcode and Firebase SDK
+        shell: bash
         run: |
+          set -euo pipefail
           sudo xcode-select -s /Applications/Xcode.app
-          PODFILE=$(find . -maxdepth 4 -name "Podfile" -print -quit)
-          if [ -n "$PODFILE" ]; then
-            POD_DIR=$(dirname "$PODFILE")
-            echo "Found Podfile in: $POD_DIR"
-            cd "$POD_DIR"
-            pod repo update
+
+          if [ -f "Podfile" ]; then
             pod install --repo-update
           else
-            echo "No Podfile found"
+            cat <<'EOF' > Podfile
+          platform :ios, '15.0'
+          use_frameworks! :linkage => :static
+
+          target 'رادار العقاري' do
+            pod 'FirebaseCore'
+            pod 'FirebaseMessaging'
+          end
+
+          post_install do |installer|
+            installer.pods_project.targets.each do |target|
+              target.build_configurations.each do |config|
+                config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.0'
+                config.build_settings['CODE_SIGNING_ALLOWED'] = 'NO'
+              end
+            end
+          end
+          EOF
+            pod install --repo-update
           fi
 
       - name: Setup Keychain and Sign
@@ -64,15 +80,9 @@ jobs:
           PROFILE_UUID=$(/usr/libexec/PlistBuddy -c "Print UUID" "$RUNNER_TEMP/apple/profile.plist")
           cp "$PROFILE_PATH" "$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_UUID.mobileprovision"
 
-          WORKSPACE=$(find . -maxdepth 5 -name ".xcworkspace" ! -path "/Pods/" ! -path ".xcodeproj/*" -print -quit)
-          echo "Found Workspace: $WORKSPACE"
-          if [ -n "$WORKSPACE" ]; then
-            xcodebuild -workspace "$WORKSPACE" -scheme "رادار العقاري" -configuration Release -destination 'generic/platform=iOS' -archivePath "$PWD/build/App.xcarchive" archive CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_IDENTITY="Apple Distribution" PROVISIONING_PROFILE_SPECIFIER="$PROFILE_UUID"
-          else
-            PROJECT=$(find . -maxdepth 5 -name "*.xcodeproj" -print -quit)
-            echo "Found Project: $PROJECT"
-            xcodebuild -project "$PROJECT" -scheme "رادار العقاري" -configuration Release -destination 'generic/platform=iOS' -archivePath "$PWD/build/App.xcarchive" archive CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_IDENTITY="Apple Distribution" PROVISIONING_PROFILE_SPECIFIER="$PROFILE_UUID"
-          fi
+          WORKSPACE=$(find . -maxdepth 3 -name ".xcworkspace" ! -path "/Pods/" ! -path ".xcodeproj/*" -print -quit)
+          echo "Using Workspace: $WORKSPACE"
+          xcodebuild -workspace "$WORKSPACE" -scheme "رادار العقاري" -configuration Release -destination 'generic/platform=iOS' -archivePath "$PWD/build/App.xcarchive" archive CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_IDENTITY="Apple Distribution" PROVISIONING_PROFILE_SPECIFIER="$PROFILE_UUID"
 
           python3 -c "import plistlib; open('ExportOptions.plist', 'wb').write(plistlib.dumps({'method': 'app-store-connect', 'destination': 'export', 'signingStyle': 'manual', 'teamID': '$APPLE_TEAM_ID', 'provisioningProfiles': {'$APP_IDENTIFIER': '$PROFILE_UUID'}}))"
           xcodebuild -exportArchive -archivePath "$PWD/build/App.xcarchive" -exportOptionsPlist ExportOptions.plist -exportPath "$PWD/build/ipa"
