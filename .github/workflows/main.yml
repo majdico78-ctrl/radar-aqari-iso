@@ -1,64 +1,154 @@
-name: Build and Upload iOS via Fastlane API
+name: Build and Upload Radar Aqari iOS
 
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build-and-upload:
-    runs-on: macos-15-intel
+    runs-on: macos-15
+
+    env:
+      APP_IDENTIFIER: com.radaraqari.app
+      APPLE_TEAM_ID: YHQ3Q68483
+      KEYCHAIN_PATH: ${{ runner.temp }}/radar-build.keychain-db
+      APPSTORE_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
+      APPSTORE_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
+      APPSTORE_PRIVATE_KEY: ${{ secrets.APPSTORE_PRIVATE_KEY }}
+      IOS_DISTRIBUTION_P12_BASE64: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}
+      IOS_DISTRIBUTION_P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Select Xcode and Install CocoaPods
+      - name: Select Xcode and check iOS SDK
         run: |
           sudo xcode-select -s /Applications/Xcode.app
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Install CocoaPods and Fastlane
+        run: |
+          sudo gem install fastlane --no-document
           pod install
 
-      - name: Create Certificate, Profile and Upload to App Store
-        env:
-          APP_STORE_CONNECT_API_KEY_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
-          APP_STORE_CONNECT_API_KEY_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
-          APP_STORE_CONNECT_API_KEY_KEY: ${{ secrets.APPSTORE_PRIVATE_KEY }}
+      - name: Create temporary signing Keychain
+        shell: bash
         run: |
-          python3 -c 'import os, json; open("api_key.json", "w").write(json.dumps({"key_id": os.environ["APP_STORE_CONNECT_API_KEY_KEY_ID"], "issuer_id": os.environ["APP_STORE_CONNECT_API_KEY_ISSUER_ID"], "key": os.environ["APP_STORE_CONNECT_API_KEY_KEY"], "in_house": False}))'
+          set -euo pipefail
+          KEYCHAIN_PASSWORD=$(openssl rand -hex 32)
+          echo "::add-mask::$KEYCHAIN_PASSWORD"
+          echo "KEYCHAIN_PASSWORD=$KEYCHAIN_PASSWORD" >> "$GITHUB_ENV"
 
-          fastlane run setup_ci
-          fastlane cert --api_key_path api_key.json --team_id "YHQ3Q68483"
-          fastlane sigh --api_key_path api_key.json --app_identifier "com.radaraqari.app" --team_id "YHQ3Q68483" --output_path "./build"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH" "$HOME/Library/Keychains/login.keychain-db"
+          security default-keychain -d user -s "$KEYCHAIN_PATH"
 
-          PROFILE_PATH=$(ls ./build/*.mobileprovision | head -n 1)
-          PROFILE_UUID=$(/usr/libexec/PlistBuddy -c 'Print :UUID' /dev/stdin <<< $(security cms -D -i "$PROFILE_PATH"))
-          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
-          cp "$PROFILE_PATH" ~/Library/MobileDevice/Provisioning\ Profiles/"$PROFILE_UUID".mobileprovision
+      - name: Prepare Apple API Key
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/apple"
 
-          WORKSPACE=$(find . -maxdepth 3 -name "*.xcworkspace" ! -path "*xcodeproj*" | head -n 1)
+          python3 -  "$RUNNER_TEMP/apple/profile.plist"
+          PROFILE_UUID=$(/usr/libexec/PlistBuddy -c "Print UUID" "$RUNNER_TEMP/apple/profile.plist")
+          echo "PROFILE_UUID=$PROFILE_UUID" >> "$GITHUB_ENV"
 
-          xcodebuild -workspace "$WORKSPACE" \
+          cp "$PROFILE_PATH" "$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_UUID.mobileprovision"
+          echo "Provisioning Profile installed: $PROFILE_UUID"
+
+      - name: Archive iOS application
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORKSPACE=$(find . -maxdepth 5 -name "*.xcworkspace" ! -path "*/Pods/*" -print -quit)
+          if [ -z "$WORKSPACE" ]; then
+            echo "ERROR: Xcode workspace not found."
+            exit 1
+          fi
+          echo "Using workspace: $WORKSPACE"
+
+          xcodebuild \
+            -workspace "$WORKSPACE" \
             -scheme "رادار العقاري" \
             -configuration Release \
             -destination 'generic/platform=iOS' \
             -archivePath "$PWD/build/App.xcarchive" \
             archive \
             CODE_SIGN_STYLE=Manual \
-            DEVELOPMENT_TEAM="YHQ3Q68483" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
             CODE_SIGN_IDENTITY="Apple Distribution" \
             PROVISIONING_PROFILE_SPECIFIER="$PROFILE_UUID"
 
-          plutil -create xml1 ExportOptions.plist
-          plutil -insert method -string "app-store-connect" ExportOptions.plist
-          plutil -insert destination -string "upload" ExportOptions.plist
-          plutil -insert teamID -string "YHQ3Q68483" ExportOptions.plist
-          plutil -insert signingStyle -string "manual" ExportOptions.plist
-          plutil -insert provisioningProfiles -json "{\"com.radaraqari.app\": \"$PROFILE_UUID\"}" ExportOptions.plist
+      - name: Export signed IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import plistlib, os
+          options = {
+              "method": "app-store-connect",
+              "destination": "export",
+              "signingStyle": "manual",
+              "teamID": os.environ["APPLE_TEAM_ID"],
+              "provisioningProfiles": {
+                  os.environ["APP_IDENTIFIER"]: os.environ["PROFILE_UUID"]
+              }
+          }
+          with open("ExportOptions.plist", "wb") as f:
+              plistlib.dump(options, f)
+          PY
 
-          mkdir -p ~/.private_keys
-          echo "$APP_STORE_CONNECT_API_KEY_KEY" > ~/.private_keys/AuthKey_${APP_STORE_CONNECT_API_KEY_KEY_ID}.p8
-
+          mkdir -p build/ipa
           xcodebuild -exportArchive \
             -archivePath "$PWD/build/App.xcarchive" \
             -exportOptionsPlist ExportOptions.plist \
-            -exportPath "$PWD/build/ipa" \
-            -authenticationKeyPath "$HOME/.private_keys/AuthKey_${APP_STORE_CONNECT_API_KEY_KEY_ID}.p8" \
-            -authenticationKeyID "$APP_STORE_CONNECT_API_KEY_KEY_ID" \
-            -authenticationKeyIssuerID "$APP_STORE_CONNECT_API_KEY_ISSUER_ID"
+            -exportPath "$PWD/build/ipa"
+
+          IPA_PATH=$(find build/ipa -name "*.ipa" -print -quit)
+          if [ -z "$IPA_PATH" ]; then
+            echo "ERROR: IPA file was not generated."
+            exit 1
+          fi
+          echo "IPA generated: $IPA_PATH"
+          echo "IPA_PATH=$IPA_PATH" >> "$GITHUB_ENV"
+
+      - name: Upload IPA to TestFlight
+        shell: bash
+        run: |
+          set -euo pipefail
+          fastlane pilot upload \
+            --api_key_path "$RUNNER_TEMP/apple/api_key.json" \
+            --ipa "$IPA_PATH" \
+            --skip_waiting_for_build_processing true
+
+      - name: Save initial P12 certificate
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: radar-ios-signing-certificate
+          path: build/ios-signing.p12
+          retention-days: 1
+          if-no-files-found: ignore
+
+      - name: Upload IPA artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: radar-aqari-ios-ipa
+          path: build/ipa/*.ipa
+          retention-days: 7
+
+      - name: Cleanup temporary signing environment
+        if: always()
+        shell: bash
+        run: |
+          security delete-keychain "$KEYCHAIN_PATH" || true
+          rm -rf "$RUNNER_TEMP/apple"
+          rm -f api_key.json
+          rm -f ExportOptions.plist
