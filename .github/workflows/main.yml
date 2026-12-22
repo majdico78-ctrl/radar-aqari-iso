@@ -1,4 +1,4 @@
-name: Build and Upload iOS to App Store
+name: Build and Upload iOS via Fastlane API
 
 on:
   workflow_dispatch:
@@ -13,41 +13,56 @@ jobs:
       - name: Install CocoaPods
         run: pod install
 
-      - name: Build, Archive and Upload IPA
+      - name: Create Certificate, Profile and Upload to App Store
         env:
-          KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
-          ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
-          API_PRIVATE_KEY: ${{ secrets.APPSTORE_PRIVATE_KEY }}
+          APP_STORE_CONNECT_API_KEY_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
+          APP_STORE_CONNECT_API_KEY_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
+          APP_STORE_CONNECT_API_KEY_KEY: ${{ secrets.APPSTORE_PRIVATE_KEY }}
         run: |
-          mkdir -p ~/.private_keys
-          echo "$API_PRIVATE_KEY" > ~/.private_keys/AuthKey_${KEY_ID}.p8
+          cat << 'EOF' > api_key.json
+          {
+            "key_id": "${APP_STORE_CONNECT_API_KEY_KEY_ID}",
+            "issuer_id": "${APP_STORE_CONNECT_API_KEY_ISSUER_ID}",
+            "key": $(python3 -c 'import os, json; print(json.dumps(os.environ["APP_STORE_CONNECT_API_KEY_KEY"]))'),
+            "in_house": false
+          }
+          EOF
+
+          fastlane cert --api_key_path api_key.json --team_id "YHQ3Q68483"
+          fastlane sigh --api_key_path api_key.json --app_identifier "com.radaraqari.app" --team_id "YHQ3Q68483" --output_path "./build"
+
+          PROFILE_PATH=$(ls ./build/*.mobileprovision | head -n 1)
+          PROFILE_UUID=$(/usr/libexec/PlistBuddy -c 'Print :UUID' /dev/stdin <<< $(security cms -D -i "$PROFILE_PATH"))
+          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
+          cp "$PROFILE_PATH" ~/Library/MobileDevice/Provisioning\ Profiles/"$PROFILE_UUID".mobileprovision
+
           WORKSPACE=$(find . -maxdepth 3 -name "*.xcworkspace" ! -path "*xcodeproj*" | head -n 1)
+
           xcodebuild -workspace "$WORKSPACE" \
             -scheme "رادار العقاري" \
             -configuration Release \
             -destination 'generic/platform=iOS' \
             -archivePath "$PWD/build/App.xcarchive" \
             archive \
-            CODE_SIGN_STYLE=Automatic \
+            CODE_SIGN_STYLE=Manual \
             DEVELOPMENT_TEAM="YHQ3Q68483" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$HOME/.private_keys/AuthKey_${KEY_ID}.p8" \
-            -authenticationKeyID "$KEY_ID" \
-            -authenticationKeyIssuerID "$ISSUER_ID"
-
-          ls -la "$PWD/build/App.xcarchive/Products/Applications/"
+            CODE_SIGN_IDENTITY="Apple Distribution" \
+            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_UUID"
 
           plutil -create xml1 ExportOptions.plist
           plutil -insert method -string "app-store-connect" ExportOptions.plist
           plutil -insert destination -string "upload" ExportOptions.plist
           plutil -insert teamID -string "YHQ3Q68483" ExportOptions.plist
-          plutil -insert signingStyle -string "automatic" ExportOptions.plist
+          plutil -insert signingStyle -string "manual" ExportOptions.plist
+          plutil -insert provisioningProfiles -json "{\"com.radaraqari.app\": \"$PROFILE_UUID\"}" ExportOptions.plist
+
+          mkdir -p ~/.private_keys
+          echo "$APP_STORE_CONNECT_API_KEY_KEY" > ~/.private_keys/AuthKey_${APP_STORE_CONNECT_API_KEY_KEY_ID}.p8
 
           xcodebuild -exportArchive \
             -archivePath "$PWD/build/App.xcarchive" \
             -exportOptionsPlist ExportOptions.plist \
             -exportPath "$PWD/build/ipa" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$HOME/.private_keys/AuthKey_${KEY_ID}.p8" \
-            -authenticationKeyID "$KEY_ID" \
-            -authenticationKeyIssuerID "$ISSUER_ID"
+            -authenticationKeyPath "$HOME/.private_keys/AuthKey_${APP_STORE_CONNECT_API_KEY_KEY_ID}.p8" \
+            -authenticationKeyID "$APP_STORE_CONNECT_API_KEY_KEY_ID" \
+            -authenticationKeyIssuerID "$APP_STORE_CONNECT_API_KEY_ISSUER_ID"
