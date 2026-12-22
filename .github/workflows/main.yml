@@ -47,7 +47,6 @@ jobs:
             printf '%s' "$IOS_DISTRIBUTION_P12_BASE64" | base64 -D -o "$P12_PATH"
             security import "$P12_PATH" -k "$KEYCHAIN_PATH" -P "$IOS_DISTRIBUTION_P12_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
           else
-            fastlane cert revoke --api_key_path "$API_KEY" --team_id "$APPLE_TEAM_ID" || true
             fastlane cert --api_key_path "$API_KEY" --team_id "$APPLE_TEAM_ID" --keychain_path "$KEYCHAIN_PATH" --keychain_password "$KEYCHAIN_PASSWORD" --output_path "$RUNNER_TEMP/apple"
             security export -k "$KEYCHAIN_PATH" -t identities -f pkcs12 -P "$IOS_DISTRIBUTION_P12_PASSWORD" -o "$P12_PATH"
             mkdir -p build && cp "$P12_PATH" build/ios-signing.p12
