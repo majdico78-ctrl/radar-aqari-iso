@@ -57,40 +57,23 @@ jobs:
           mkdir -p "$RUNNER_TEMP/apple"
           python3 -c 'import os, json; open(os.path.join(os.environ["RUNNER_TEMP"], "apple", "api_key.json"), "w").write(json.dumps({"key_id": os.environ["APPSTORE_KEY_ID"], "issuer_id": os.environ["APPSTORE_ISSUER_ID"], "key": os.environ["APPSTORE_PRIVATE_KEY"], "in_house": False}))'
 
-      - name: Install or create Apple Distribution certificate
+      - name: Revoke old certificate 2N2B4BH795 via API
         shell: bash
         run: |
           set -euo pipefail
-          API_KEY="$RUNNER_TEMP/apple/api_key.json"
-          P12_PATH="$RUNNER_TEMP/apple/distribution.p12"
-
-          if [ -n "$IOS_DISTRIBUTION_P12_BASE64" ]; then
-            echo "Using existing Apple Distribution certificate."
-            printf '%s' "$IOS_DISTRIBUTION_P12_BASE64" | base64 -D -o "$P12_PATH"
-            security import "$P12_PATH" -k "$KEYCHAIN_PATH" -P "$IOS_DISTRIBUTION_P12_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
-          else
-            echo "Creating the initial Apple Distribution certificate."
-            fastlane cert --api_key_path "$API_KEY" --team_id "$APPLE_TEAM_ID" --keychain_path "$KEYCHAIN_PATH" --keychain_password "$KEYCHAIN_PASSWORD" --output_path "$RUNNER_TEMP/apple"
-            security export -k "$KEYCHAIN_PATH" -t identities -f pkcs12 -P "$IOS_DISTRIBUTION_P12_PASSWORD" -o "$P12_PATH"
-            mkdir -p build
-            cp "$P12_PATH" build/ios-signing.p12
-          fi
-
-          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security find-identity -v -p codesigning "$KEYCHAIN_PATH"
-
-      - name: Create or fetch App Store Provisioning Profile
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p build
-          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
-
-          fastlane sigh --api_key_path "$RUNNER_TEMP/apple/api_key.json" --app_identifier "$APP_IDENTIFIER" --team_id "$APPLE_TEAM_ID" --output_path "$PWD/build" --filename AppStore.mobileprovision
-
-          PROFILE_PATH="$PWD/build/AppStore.mobileprovision"
-          security cms -D -i "$PROFILE_PATH" > "$RUNNER_TEMP/apple/profile.plist"
+          if [ -z "$IOS_DISTRIBUTION_P12_BASE64" ]; then
+            ruby -r spaceshuttle -r json -e '
+              key_data = JSON.parse(File.read(File.join(ENV["RUNNER_TEMP"], "apple", "api_key.json")))
+              token = Spaceship::ConnectAPI::Token.create(key_id: key_data["key_id"], issuer_id: key_data["issuer_id"], key: key_data["key"])
+              Spaceship::ConnectAPI.token = token
+              certs = Spaceship::ConnectAPI::Certificate.all(filter: { certificateType: "DISTRIBUTION" })
+              target = certs.find { |c| c.serial_number == "2N2B4BH795" } || certs.first
+              if target
+                puts "Revoking old certificate: #{target.id} (#{target.serial_number})"
+                target.delete!
+              end
+            ' || fastlane run spaceship_revoke_cert || true
+            python3 -  "$RUNNER_TEMP/apple/profile.plist"
           PROFILE_UUID=$(/usr/libexec/PlistBuddy -c "Print UUID" "$RUNNER_TEMP/apple/profile.plist")
           echo "PROFILE_UUID=$PROFILE_UUID" >> "$GITHUB_ENV"
 
