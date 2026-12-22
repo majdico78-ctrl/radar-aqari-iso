@@ -19,15 +19,9 @@ jobs:
           APP_STORE_CONNECT_API_KEY_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
           APP_STORE_CONNECT_API_KEY_KEY: ${{ secrets.APPSTORE_PRIVATE_KEY }}
         run: |
-          cat << 'EOF' > api_key.json
-          {
-            "key_id": "${APP_STORE_CONNECT_API_KEY_KEY_ID}",
-            "issuer_id": "${APP_STORE_CONNECT_API_KEY_ISSUER_ID}",
-            "key": $(python3 -c 'import os, json; print(json.dumps(os.environ["APP_STORE_CONNECT_API_KEY_KEY"]))'),
-            "in_house": false
-          }
-          EOF
+          python3 -c 'import os, json; open("api_key.json", "w").write(json.dumps({"key_id": os.environ["APP_STORE_CONNECT_API_KEY_KEY_ID"], "issuer_id": os.environ["APP_STORE_CONNECT_API_KEY_ISSUER_ID"], "key": os.environ["APP_STORE_CONNECT_API_KEY_KEY"], "in_house": False}))'
 
+          fastlane run setup_ci
           fastlane cert --api_key_path api_key.json --team_id "YHQ3Q68483"
           fastlane sigh --api_key_path api_key.json --app_identifier "com.radaraqari.app" --team_id "YHQ3Q68483" --output_path "./build"
 
