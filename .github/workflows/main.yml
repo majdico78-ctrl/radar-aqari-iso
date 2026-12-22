@@ -18,11 +18,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Xcode, Firebase Pods and Build
+      - name: Setup Xcode 26, Firebase Pods and Build
         shell: bash
         run: |
           set -euo pipefail
-          sudo xcode-select -s /Applications/Xcode.app
+          XCODE_26=$(ls -d /Applications/Xcode_26*.app /Applications/Xcode*.app 2>/dev/null | sort -V | tail -n 1)
+          echo "Selected Xcode: $XCODE_26"
+          sudo xcode-select -s "$XCODE_26"
 
           PROJ_PATH=$(find . -maxdepth 4 -name "*.xcodeproj" -print -quit)
           PROJ_DIR=$(dirname "$PROJ_PATH")
